@@ -15,6 +15,7 @@ REMIND_MESSAGE = '位置情報を送ると、\n近くのトイレ付きコンビ
 TOILET_UNCONFIRMED_MESSAGE = 'トイレがあると分かるコンビニが見つからなかったため、近くのコンビニを表示します。トイレの有無は確かめられていません'
 
 # The numeric keys only identify messages. They are not the status codes returned by the APIs.
+# The contact address in 'api_error' is the intended one. Do not replace it with the maintainer's other addresses.
 def ERROR_MESSAGE(error_code):
     __ERROR_MESSAGE_LIST = {
         400: '結果を取得できませんでした',
