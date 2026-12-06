@@ -34,11 +34,14 @@ class MemoryTransport(Transport):
     def __init__(self, options):
         super().__init__(options)
         self.events = []
+        self.other_item_types = []
 
     def capture_envelope(self, envelope):
         for item in envelope.items:
             if item.headers.get("type") == "event":
                 self.events.append(item.payload.json)
+            else:
+                self.other_item_types.append(item.headers.get("type"))
 
 
 def start_monitoring(environment="staging", **extra_env):

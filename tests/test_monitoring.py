@@ -6,6 +6,8 @@ import unittest
 from unittest.mock import patch
 
 import sentry_sdk
+import sentry_sdk.logger
+import sentry_sdk.metrics
 
 import monitoring
 from tests.support import DSN, start_monitoring
@@ -90,9 +92,13 @@ class MonitoringTests(unittest.TestCase):
     def test_no_messages_breadcrumbs_or_performance_events(self):
         sentry_sdk.add_breadcrumb(message="synthetic user message")
         sentry_sdk.capture_message("synthetic user message")
-        with sentry_sdk.start_transaction(name="synthetic"):
+        with sentry_sdk.start_span(name="synthetic"):
             pass
+        sentry_sdk.logger.error("synthetic user message")
+        sentry_sdk.metrics.count("synthetic", 1)
+        sentry_sdk.flush(timeout=2)
         self.assertEqual(self.events, [])
+        self.assertEqual(sentry_sdk.get_client().transport.other_item_types, [])
 
     def test_exception_chain_and_exception_group_are_scrubbed(self):
         try:
