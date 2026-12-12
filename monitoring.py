@@ -17,6 +17,22 @@ HTTP_TIMEOUT = (3.05, 10)
 _SERVICES = {"places", "vision", "translation"}
 _FAILURES = {"configuration", "http", "api", "response"}
 _OPERATIONS = {"startup", "message"}
+_OFF = {"mode": "off"}
+# The SDK defaults collect user identity, request data and local variables. before_send only filters error events, so collect none of these at the source.
+_DATA_COLLECTION = {
+    "user_info": False,
+    "cookies": _OFF,
+    "http_headers": {"request": _OFF},
+    "http_bodies": [],
+    "url_query_params": _OFF,
+    "graphql": {"document": False, "variables": False},
+    "gen_ai": {"inputs": False, "outputs": False},
+    "mcp": {"inputs": False, "outputs": False},
+    "database_query_data": False,
+    "queues": False,
+    "stack_frame_variables": False,
+    "frame_context_lines": 0,
+}
 
 
 class ExternalServiceError(Exception):
@@ -88,6 +104,11 @@ def before_breadcrumb(breadcrumb, hint):
     return None
 
 
+def _drop(item, hint):
+    # Logs and metrics do not pass through before_send. Only errors are reported.
+    return None
+
+
 def init_monitoring():
     # Existing deployments set the DSN as SENTRY_DNS, so read it as a fallback.
     dsn = os.getenv("SENTRY_DSN") or os.getenv("SENTRY_DNS")
@@ -108,8 +129,7 @@ def init_monitoring():
             auto_enabling_integrations=False,
             integrations=[FlaskIntegration(), DedupeIntegration(),
                           ExcepthookIntegration(), AtexitIntegration()],
-            send_default_pii=False,
-            include_local_variables=False,
+            data_collection=_DATA_COLLECTION,
             max_request_body_size="never",
             before_send=before_send,
             before_breadcrumb=before_breadcrumb,
@@ -117,8 +137,8 @@ def init_monitoring():
             attach_stacktrace=True,
             sample_rate=1.0,
             traces_sample_rate=0.0,
-            profiles_sample_rate=0.0,
-            enable_logs=False,
+            before_send_log=_drop,
+            before_send_metric=_drop,
             send_client_reports=False,
             auto_session_tracking=False,
         )
