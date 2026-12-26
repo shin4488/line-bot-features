@@ -5,7 +5,8 @@ from unittest.mock import patch
 
 import requests
 
-from tests.support import LINE_CONTENT_URL, LINE_REPLY_URL, PLACES_URL, TRANSLATION_URL, VISION_URL, raising
+from tests.support import (LINE_CONTENT_URL, LINE_REPLY_URL, PLACES_URL, TRANSLATION_URL, VISION_URL,
+                           raising, read_timeout)
 from tests.test_app import (LANGUAGE_CODES, LINE_FORMAT_USER_ID, RANGE_VALUES, USER_ID, ApplicationFixture,
                             detected_text, place)
 
@@ -60,7 +61,7 @@ class EdgeCaseTests(ApplicationFixture):
         self.assertEqual(self.api_failures(), [("translation", "response", None)])
 
     def test_places_timeout_connection_and_malformed_json_each_report_once(self):
-        for error_type, handler in [("Timeout", raising(requests.Timeout)),
+        for error_type, handler in [("ReadTimeout", raising(read_timeout)),
                                     ("ConnectionError", raising(requests.ConnectionError)),
                                     ("JSONDecodeError", lambda request: (200, b"SYNTHETIC_PRIVATE"))]:
             with self.subTest(error_type=error_type):
@@ -113,18 +114,32 @@ class EdgeCaseTests(ApplicationFixture):
 
     def test_simultaneous_processing_and_reply_failure_keeps_both_errors(self):
         self.http.handle("GET", PLACES_URL, raising(requests.ConnectionError))
-        self.http.handle("POST", LINE_REPLY_URL, raising(requests.Timeout))
+        self.http.handle("POST", LINE_REPLY_URL, raising(read_timeout))
         self.assertEqual(self.post([self.location_event()]).status_code, 500)
         self.assertEqual(sorted(event["exception"]["values"][-1]["type"] for event in self.events),
-                         ["ConnectionError", "Timeout"])
+                         ["ConnectionError", "ReadTimeoutError"])
         self.assertNotIn("SYNTHETIC_PRIVATE", json.dumps(self.events))
 
-    def test_line_reply_uses_the_reply_token_and_sdk_default_timeout(self):
-        self.assertEqual(self.post([self.text_event()]).status_code, 200)
+    def test_line_requests_time_out_and_are_not_resent_by_the_transport(self):
+        self.http.respond("POST", VISION_URL, 200, detected_text("Synthetic text"))
+        self.assertEqual(self.post([self.image_event()]).status_code, 200)
+        [content] = self.http.requests_to("GET", LINE_CONTENT_URL.format("1"))
         [reply] = self.http.requests_to("POST", LINE_REPLY_URL)
         self.assertEqual(reply.json()["replyToken"], "synthetic-reply-token")
-        self.assertEqual(reply.timeout, 5)
+        for request in (content, reply):
+            with self.subTest(url=request.url):
+                self.assertEqual((request.timeout, request.retries), ((5, 5), 0))
         self.assertEqual(self.events, [])
+
+    def test_message_that_the_sdk_cannot_parse_is_reported_and_the_next_event_is_answered(self):
+        # The SDK accepts only the sticker types that it knows.
+        sticker = {"type": "sticker", "id": "1", "packageId": "446", "stickerId": "1988",
+                   "stickerResourceType": "SYNTHETIC_PRIVATE", "quoteToken": "synthetic-quote-token"}
+        events = [self.message_event(sticker, reply_token="reply-1"), self.text_event(reply_token="reply-2")]
+        self.assertEqual(self.post(events).status_code, 200)
+        self.assertEqual([reply["replyToken"] for reply in self.replies()], ["reply-2"])
+        self.assertEqual(self.api_failures(), [("line", "webhook", None)])
+        self.assertNotIn("SYNTHETIC_PRIVATE", json.dumps(self.events))
 
     def test_real_line_api_error_response_is_filtered(self):
         self.http.respond("POST", LINE_REPLY_URL, 429, {"message": "SYNTHETIC_PRIVATE"},
@@ -134,9 +149,11 @@ class EdgeCaseTests(ApplicationFixture):
         self.assertNotIn("SYNTHETIC_PRIVATE", json.dumps(self.events))
 
     def test_video_and_audio_get_usage_guide_and_sticker_is_echoed(self):
-        sticker = {"type": "sticker", "id": "1", "packageId": "446", "stickerId": "1988"}
-        for message in [{"type": "video", "id": "1", "duration": 1}, {"type": "audio", "id": "1", "duration": 1},
-                        sticker]:
+        sticker = {"type": "sticker", "id": "1", "packageId": "446", "stickerId": "1988",
+                   "stickerResourceType": "STATIC", "quoteToken": "synthetic-quote-token"}
+        content = {"id": "1", "duration": 1, "contentProvider": {"type": "line"}}
+        for message in [{**content, "type": "video", "quoteToken": "synthetic-quote-token"},
+                        {**content, "type": "audio"}, sticker]:
             with self.subTest(message_type=message["type"]):
                 self.clear_records()
                 self.assertEqual(self.post([self.message_event(message)]).status_code, 200)
@@ -186,7 +203,7 @@ class EdgeCaseTests(ApplicationFixture):
     def test_ocr_transport_failure_sends_fallback_and_no_private_image(self):
         image = b"SYNTHETIC_PRIVATE image"
         self.http.respond("GET", LINE_CONTENT_URL.format("1"), 200, image, {"Content-Type": "image/jpeg"})
-        self.http.handle("POST", VISION_URL, raising(requests.Timeout))
+        self.http.handle("POST", VISION_URL, raising(read_timeout))
         self.assertEqual(self.post([self.image_event()]).status_code, 200)
         self.assertEqual(len(self.events), 1)
         self.assertNotIn("SYNTHETIC_PRIVATE", json.dumps(self.events))
@@ -204,7 +221,7 @@ class EdgeCaseTests(ApplicationFixture):
         self.assert_error_reply()
 
     def test_reply_failure_returns_500_without_implicitly_retrying_batch(self):
-        self.http.handle("POST", LINE_REPLY_URL, raising(requests.Timeout))
+        self.http.handle("POST", LINE_REPLY_URL, raising(read_timeout))
         self.assertEqual(self.post([self.text_event(), self.text_event()]).status_code, 500)
         self.assertEqual(len(self.http.requests_to("POST", LINE_REPLY_URL)), 1)
         self.assertEqual(len(self.events), 1)

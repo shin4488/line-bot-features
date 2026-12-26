@@ -11,17 +11,18 @@ from database import service as db_service
 import copy
 import monitoring
 import base64
-from io import BytesIO
-from linebot.models import (
-    TextSendMessage, StickerSendMessage,
-    QuickReplyButton, QuickReply, PostbackAction,
+from linebot.v3.messaging import (
+    ApiClient, MessagingApi, MessagingApiBlob, ReplyMessageRequest,
+    TextMessage, StickerMessage,
+    QuickReplyItem, QuickReply, PostbackAction,
 )
 
 def __reply_message(event, request_message):
-    env.LINE_BOT_API.reply_message(
-        event.reply_token,
-        messages=request_message
-    )
+    with ApiClient(env.LINE_CONFIGURATION) as api_client:
+        MessagingApi(api_client).reply_message(
+            ReplyMessageRequest(reply_token=event.reply_token, messages=request_message),
+            _request_timeout=env.LINE_API_TIMEOUT
+        )
 
 def __create_quickreply(user_id):
     quick_reply_list = []
@@ -32,15 +33,15 @@ def __create_quickreply(user_id):
         # A translated label can exceed LINE's 20-character limit for action labels.
         quick_access_menu.label = translated_label[:20]
         quick_reply_list.append(
-            QuickReplyButton(action=quick_access_menu),
+            QuickReplyItem(action=quick_access_menu),
         )
 
     quick_reply_list.append(
-        QuickReplyButton(action=PostbackAction(
+        QuickReplyItem(action=PostbackAction(
             label="Setting", data="setting" + message.SPLITTER + ",".join(message.SETTING_LIST)
         )),
     )
-    return TextSendMessage(
+    return TextMessage(
         text=util.translate_if_not_default_language("メニューからお選びください", user_id),
         quick_reply=QuickReply(items=quick_reply_list)
     )
@@ -61,7 +62,7 @@ def __create_subsetting_list(setting_data, user_id):
         # postbackのdataは文字列なので、選択肢を「表示名:値」のカンマ区切りにして渡す。
         setting_contents = [f"{key}:{value}" for (key, value) in key_value_list[setting_menu_index][1].items()]
         subsetting_postback_quickbuttons.append(
-            QuickReplyButton(action=PostbackAction(
+            QuickReplyItem(action=PostbackAction(
                 # 翻訳後のラベルが、LINEのアクションラベルの上限20文字を超えることがある。
                 label=util.translate_if_not_default_language(setting_menu_list[setting_menu_index], user_id)[:20],
                 # 次のpostbackでどの設定項目が選ばれたかわかるよう、dataに設定項目名も入れる。
@@ -79,7 +80,7 @@ def __create_detail_setting_list(setting_type, detail_setting):
     detail_setting_list = []
     for details in detail_setting.split(","):
         detail_setting_list.append(
-            QuickReplyButton(action=PostbackAction(
+            QuickReplyItem(action=PostbackAction(
                 # detailsの例: 「日本語:ja」「0.3km:1」
                 label=details.split(":")[0],
                 data=setting_type + message.SPLITTER + details.split(":")[0] + message.SPLITTER + details.split(":")[1]
@@ -94,14 +95,14 @@ def handle_postback_message(event):
 
     if posted_data[0] == "setting":
         message_text = util.translate_if_not_default_language("変更する設定を選んでください", user_id)
-        messages.append(TextSendMessage(
+        messages.append(TextMessage(
             text=message_text,
             quick_reply=QuickReply(items=__create_subsetting_list(posted_data[1], user_id))
         ))
 
     elif posted_data[0] == "subsetting":
         message_text = util.translate_if_not_default_language(posted_data[1] + "を選んでください", user_id)
-        messages.append(TextSendMessage(
+        messages.append(TextMessage(
             text=message_text,
             quick_reply=QuickReply(items=__create_detail_setting_list(posted_data[1], posted_data[2]))
         ))
@@ -123,7 +124,7 @@ def handle_postback_message(event):
         }
         db_service.upsert(target_document, data)
         message_text = util.translate_if_not_default_language(posted_data[0] + "を" + posted_data[1] + "に設定しました", user_id)
-        messages.append(TextSendMessage(text=message_text))
+        messages.append(TextMessage(text=message_text))
         messages.append(__create_quickreply(user_id))
 
     elif posted_data[0] == "指定位置からのコンビニ検索範囲":
@@ -143,7 +144,7 @@ def handle_postback_message(event):
         }
         db_service.upsert(target_document, data)
         message_text = util.translate_if_not_default_language(posted_data[0] + "を" + posted_data[1] + "に設定しました", user_id)
-        messages.append(TextSendMessage(text=message_text))
+        messages.append(TextMessage(text=message_text))
         messages.append(__create_quickreply(user_id))
     return messages
 
@@ -158,7 +159,7 @@ def handle_location_message(event):
     return messages
 
 def handle_sticker_message(event):
-    messages = [StickerSendMessage(
+    messages = [StickerMessage(
         package_id=event.message.package_id,
         sticker_id=event.message.sticker_id
     )]
@@ -166,30 +167,32 @@ def handle_sticker_message(event):
     return messages
 
 def handle_image_message(event):
-    image_content = env.LINE_BOT_API.get_message_content(event.message.id)
-    binary = BytesIO(image_content.content)
-    base64_encoded_image = base64.encodebytes(binary.getvalue()).decode("utf-8")
+    with ApiClient(env.LINE_CONFIGURATION) as api_client:
+        image_content = MessagingApiBlob(api_client).get_message_content(
+            event.message.id, _request_timeout=env.LINE_API_TIMEOUT
+        )
+    base64_encoded_image = base64.encodebytes(image_content).decode("utf-8")
     user_id = event.source.user_id
     detected_text = ocr_service.detect_words(base64_encoded_image, user_id)
-    messages = [TextSendMessage(text=detected_text)]
+    messages = [TextMessage(text=detected_text)]
     messages.append(__create_quickreply(user_id))
     return messages
 
 def handle_text_message(event):
     message_text = util.translate_if_not_default_language(message.REMIND_MESSAGE, event.source.user_id)
-    messages = [TextSendMessage(text=message_text)]
+    messages = [TextMessage(text=message_text)]
     messages.append(__create_quickreply(event.source.user_id))
     return messages
 
 def handle_video_message(event):
     message_text = util.translate_if_not_default_language("良い動画だね\n" + message.REMIND_MESSAGE, event.source.user_id)
-    messages = [TextSendMessage(text=message_text)]
+    messages = [TextMessage(text=message_text)]
     messages.append(__create_quickreply(event.source.user_id))
     return messages
 
 def handle_audio_message(event):
     message_text = util.translate_if_not_default_language("良い声してるね\n" + message.REMIND_MESSAGE, event.source.user_id)
-    messages = [TextSendMessage(text=message_text)]
+    messages = [TextMessage(text=message_text)]
     messages.append(__create_quickreply(event.source.user_id))
     return messages
 
@@ -217,7 +220,7 @@ def call_message_handler(event):
         monitoring.capture_exception(error)
         # The failure may come from Firestore or the translation API itself.
         # Do not call them again while building the error reply; send a static message instead.
-        messages = [TextSendMessage(text=message.ERROR_MESSAGE("api_error"))]
+        messages = [TextMessage(text=message.ERROR_MESSAGE("api_error"))]
     finally:
         if len(messages) != 0:
             __reply_message(event, messages)

@@ -10,14 +10,18 @@ import types
 import unittest
 from unittest.mock import patch
 
-import requests
 import sentry_sdk
 
 from tests.support import (ENVIRONMENT, LINE_CONTENT_URL, LINE_REPLY_URL, PLACES_URL, TRANSLATION_URL,
-                           VISION_URL, FakeFirestore, FakeHttp, raising, start_monitoring)
+                           VISION_URL, FakeFirestore, FakeHttp, raising, read_timeout, start_monitoring)
 
 # (connect, read) seconds for the Places, Vision and translation APIs.
 EXTERNAL_API_TIMEOUT = (3.05, 10)
+# Fields that LINE includes in every webhook event.
+EVENT_FIELDS = {"mode": "active", "timestamp": 1, "webhookEventId": "01FZ74A0TDDPYRVKNK77XKC3ZR",
+                "deliveryContext": {"isRedelivery": False}}
+# Body of a successful reply request, as returned by LINE.
+REPLY_ACCEPTED = {"sentMessages": [{"id": "1", "quoteToken": "synthetic-quote-token"}]}
 # Quick reply menu attached to replies: (LINE action type, label).
 MENU = [("location", "トイレ付きコンビニ検索"), ("camera", "撮って翻訳"),
         ("cameraRoll", "選択して翻訳"), ("postback", "Setting")]
@@ -71,7 +75,7 @@ class ApplicationFixture(unittest.TestCase):
         self.start_patch(patch.object(self.const_database, "FIRESTORE_DB", self.firestore))
         self.http = FakeHttp()
         self.start_patch(self.http.patch())
-        self.http.respond("POST", LINE_REPLY_URL, 200, {})
+        self.http.respond("POST", LINE_REPLY_URL, 200, REPLY_ACCEPTED)
         self.http.respond("GET", LINE_CONTENT_URL.format("1"), 200, IMAGE, {"Content-Type": "image/jpeg"})
         self.http.handle("GET", TRANSLATION_URL, translate_unchanged)
         self.client = self.main.app.test_client()
@@ -91,9 +95,10 @@ class ApplicationFixture(unittest.TestCase):
             headers={"Content-Type": "application/json", "X-Line-Signature": signature})
 
     def text_event(self, user_id=USER_ID, reply_token="synthetic-reply-token"):
-        return {"type": "message", "replyToken": reply_token, "timestamp": 1,
+        return {**EVENT_FIELDS, "type": "message", "replyToken": reply_token,
                 "source": {"type": "user", "userId": user_id},
-                "message": {"type": "text", "id": "1", "text": "SYNTHETIC_PRIVATE_TEXT"}}
+                "message": {"type": "text", "id": "1", "text": "SYNTHETIC_PRIVATE_TEXT",
+                            "quoteToken": "synthetic-quote-token"}}
 
     def message_event(self, message, **kwargs):
         event = self.text_event(**kwargs)
@@ -105,10 +110,11 @@ class ApplicationFixture(unittest.TestCase):
                                   **kwargs)
 
     def image_event(self):
-        return self.message_event({"type": "image", "id": "1"})
+        return self.message_event({"type": "image", "id": "1", "contentProvider": {"type": "line"},
+                                   "quoteToken": "synthetic-quote-token"})
 
     def postback_event(self, data, user_id=USER_ID):
-        return {"type": "postback", "replyToken": "synthetic-reply-token", "timestamp": 1,
+        return {**EVENT_FIELDS, "type": "postback", "replyToken": "synthetic-reply-token",
                 "source": {"type": "user", "userId": user_id}, "postback": {"data": data}}
 
     def clear_records(self):
@@ -192,7 +198,7 @@ class ApplicationTests(ApplicationFixture):
 
     def test_processing_failure_is_reported_once_and_replies_fixed_message(self):
         self.save_settings(USER_ID, language="en", restaurant_range=2)
-        self.http.handle("GET", TRANSLATION_URL, raising(requests.Timeout, "SYNTHETIC_PRIVATE_TEXT"))
+        self.http.handle("GET", TRANSLATION_URL, raising(read_timeout, "SYNTHETIC_PRIVATE_TEXT"))
         self.assertEqual(self.post([self.text_event()]).status_code, 200)
         self.assert_error_reply()
         # The error reply is not translated, so the failed translation API is not called again.
@@ -201,7 +207,7 @@ class ApplicationTests(ApplicationFixture):
         self.assertNotIn("SYNTHETIC_PRIVATE", json.dumps(self.events))
 
     def test_reply_failure_is_captured_by_flask_once(self):
-        self.http.handle("POST", LINE_REPLY_URL, raising(requests.Timeout, "SYNTHETIC_PRIVATE_TOKEN"))
+        self.http.handle("POST", LINE_REPLY_URL, raising(read_timeout, "SYNTHETIC_PRIVATE_TOKEN"))
         self.assertEqual(self.post([self.text_event()]).status_code, 500)
         self.assertEqual(len(self.events), 1)
         self.assertNotIn("SYNTHETIC_PRIVATE", json.dumps(self.events))
@@ -372,7 +378,10 @@ class ApplicationTests(ApplicationFixture):
         self.assertEqual(self.events, [])
 
     def test_unhandled_event_type_is_quiet(self):
-        self.assertEqual(self.post([{"type": "follow", "timestamp": 1,
-            "replyToken": "synthetic", "source": {"type": "user", "userId": "synthetic"}}]).status_code, 200)
+        # An event of a type that the SDK does not know yet is ignored like the known ones that the bot does not handle.
+        for event in ({"type": "follow", "follow": {"isUnblocked": False}}, {"type": "futureEvent"}):
+            with self.subTest(event_type=event["type"]):
+                self.assertEqual(self.post([{**EVENT_FIELDS, **event, "replyToken": "synthetic",
+                                             "source": {"type": "user", "userId": "synthetic"}}]).status_code, 200)
         self.assertEqual(self.replies(), [])
         self.assertEqual(self.events, [])

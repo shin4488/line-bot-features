@@ -8,7 +8,6 @@ from urllib.parse import parse_qsl, urlsplit
 from unittest.mock import patch
 
 from google.api_core.exceptions import ServiceUnavailable
-import requests
 import sentry_sdk
 from sentry_sdk.transport import Transport
 import urllib3
@@ -63,10 +62,16 @@ class SentRequest:
     url: str  # Without the query string, which is parsed into params.
     params: dict
     body: bytes
-    timeout: object
+    timeout: tuple  # (connect, read) seconds.
+    retries: int  # How many times the transport may resend the request by itself.
 
     def json(self):
         return json.loads(self.body)
+
+
+def read_timeout(message):
+    """Build the error that urllib3 raises when a server does not answer in time."""
+    return urllib3.exceptions.ReadTimeoutError(None, None, message)
 
 
 def raising(error_type, message="SYNTHETIC_PRIVATE"):
@@ -77,15 +82,18 @@ def raising(error_type, message="SYNTHETIC_PRIVATE"):
 
 
 class FakeHttp:
-    """Answers the requests sent through the requests library instead of the external APIs, and records them."""
+    """Answers HTTP requests instead of the external APIs, and records them.
+
+    It replaces the urllib3 connection pool, which both the requests library and the LINE SDK send through.
+    """
 
     def __init__(self):
         self.handlers = {}
         self.sent = []
 
     def patch(self):
-        return patch.object(requests.adapters.HTTPAdapter, "send",
-                            lambda adapter, request, **kwargs: self.send(adapter, request, **kwargs))
+        return patch.object(urllib3.HTTPConnectionPool, "urlopen",
+                            lambda pool, method, url, **kwargs: self.send(pool, method, url, **kwargs))
 
     def handle(self, method, url, handler):
         """Answer requests to the URL with handler(SentRequest), which returns (status, body[, headers])."""
@@ -97,11 +105,13 @@ class FakeHttp:
     def requests_to(self, method, url):
         return [request for request in self.sent if (request.method, request.url) == (method, url)]
 
-    def send(self, adapter, request, **kwargs):
-        parts = urlsplit(request.url)
-        body = request.body.encode() if isinstance(request.body, str) else request.body
-        sent = SentRequest(request.method, f"{parts.scheme}://{parts.netloc}{parts.path}",
-                           dict(parse_qsl(parts.query)), body, kwargs.get("timeout"))
+    def send(self, pool, method, url, body=None, timeout=None, retries=None, preload_content=True, **kwargs):
+        parts = urlsplit(url)
+        body = body.encode() if isinstance(body, str) else body
+        timeout = pool.timeout if timeout is None else timeout
+        retries = urllib3.Retry.from_int(pool.retries if retries is None else retries)
+        sent = SentRequest(method, f"{pool.scheme}://{pool.host}{parts.path}", dict(parse_qsl(parts.query)), body,
+                           (timeout.connect_timeout, timeout.read_timeout), int(retries.total))
         self.sent.append(sent)
         handler = self.handlers.get((sent.method, sent.url))
         if handler is None:
@@ -110,9 +120,8 @@ class FakeHttp:
         headers = (headers and headers[0]) or {
             "Content-Type": "text/plain" if isinstance(body, bytes) else "application/json"}
         content = body if isinstance(body, bytes) else json.dumps(body).encode()
-        raw = urllib3.HTTPResponse(body=io.BytesIO(content), headers=headers, status=status,
-                                   preload_content=False)
-        return adapter.build_response(request, raw)
+        return urllib3.HTTPResponse(body=io.BytesIO(content), headers=headers, status=status,
+                                    preload_content=preload_content)
 
 
 class FakeFirestore:

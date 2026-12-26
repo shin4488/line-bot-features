@@ -3,8 +3,8 @@ from const import env, message
 from util import util
 from database import service as db_service
 
-from linebot.models import (
-    TextSendMessage, TemplateSendMessage,
+from linebot.v3.messaging import (
+    TextMessage, TemplateMessage,
     CarouselColumn, CarouselTemplate,
     URIAction,
 )
@@ -53,11 +53,11 @@ class ConvenienceStoreService():
         if len(store_results) == 0:
             error_message = message.ERROR_MESSAGE(404)
             translated_error_message = util.translate_if_not_default_language(error_message, self.__user_id)
-            return [TextSendMessage(text=translated_error_message)]
+            return [TextMessage(text=translated_error_message)]
 
         note = util.translate_if_not_default_language(message.TOILET_UNCONFIRMED_MESSAGE, self.__user_id)
         return [
-            TextSendMessage(text=note),
+            TextMessage(text=note),
             self.__create_carousel_message(store_results, '近くのコンビニの検索結果'),
         ]
 
@@ -82,7 +82,7 @@ class ConvenienceStoreService():
     def __create_carousel_message(self, store_results, alt_text):
         # A carousel template accepts up to 10 columns; this bot shows at most 5 stores.
         store_messages = [self.__create_store_carousel(store_result) for store_result in store_results[:5]]
-        return TemplateSendMessage(
+        return TemplateMessage(
             alt_text=util.translate_if_not_default_language(alt_text, self.__user_id),
             template=CarouselTemplate(columns=store_messages)
         )
@@ -90,7 +90,7 @@ class ConvenienceStoreService():
     def __error_response(self):
         error_message = message.ERROR_MESSAGE(400)
         translated = util.translate_if_not_default_language(error_message, self.__user_id)
-        return [TextSendMessage(text=translated)]
+        return [TextMessage(text=translated)]
 
     def __create_store_carousel(self, store):
         store_name = store['name']

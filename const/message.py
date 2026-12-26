@@ -2,7 +2,7 @@
 Reply texts, menu actions and setting options.
 """
 
-from linebot.models import (
+from linebot.v3.messaging import (
     LocationAction, CameraAction, CameraRollAction
 )
 

@@ -27,11 +27,12 @@ except (Exception, SystemExit) as error:
     raise
 
 from flask import Flask, request, abort
-from linebot import WebhookHandler
-from linebot.exceptions import InvalidSignatureError
-from linebot.models import (
-    MessageEvent, TextMessage, LocationMessage, ImageMessage,
-    StickerMessage, PostbackEvent, VideoMessage, AudioMessage,
+from linebot.v3 import WebhookHandler
+from linebot.v3.exceptions import InvalidSignatureError
+from linebot.v3.models import UnknownEvent
+from linebot.v3.webhooks import (
+    MessageEvent, TextMessageContent, LocationMessageContent, ImageMessageContent,
+    StickerMessageContent, PostbackEvent, VideoMessageContent, AudioMessageContent,
 )
 
 app = Flask(__name__)
@@ -53,15 +54,22 @@ def callback():
     return 'OK'
 
 @handler.add(PostbackEvent)
-@handler.add(MessageEvent, message=LocationMessage)
-@handler.add(MessageEvent, message=TextMessage)
-@handler.add(MessageEvent, message=ImageMessage)
-@handler.add(MessageEvent, message=VideoMessage)
-@handler.add(MessageEvent, message=AudioMessage)
-@handler.add(MessageEvent, message=StickerMessage)
+@handler.add(MessageEvent, message=LocationMessageContent)
+@handler.add(MessageEvent, message=TextMessageContent)
+@handler.add(MessageEvent, message=ImageMessageContent)
+@handler.add(MessageEvent, message=VideoMessageContent)
+@handler.add(MessageEvent, message=AudioMessageContent)
+@handler.add(MessageEvent, message=StickerMessageContent)
 # TODO: file event
 def main(event):
     line_service.call_message_handler(event)
+
+@handler.add(UnknownEvent)
+def report_unparsed_event(event):
+    # The SDK turns an event that does not match its models into UnknownEvent instead of raising an error.
+    # Report the kinds this bot replies to, because their sender gets no reply.
+    if event.type in ("message", "postback"):
+        monitoring.report_api_failure("line", "webhook")
 
 if __name__ == '__main__':
     app.run(host='0.0.0.0', port=env.PORT)
