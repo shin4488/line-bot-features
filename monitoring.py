@@ -14,8 +14,8 @@ DEPLOY_ENVIRONMENT = "production"
 # (connect, read) seconds for the Places, Vision and translation API requests. Never retry them implicitly while handling a webhook.
 # Requests advises a connect timeout slightly above a multiple of 3 s, the default TCP retransmission window.
 HTTP_TIMEOUT = (3.05, 10)
-_SERVICES = {"places", "vision", "translation"}
-_FAILURES = {"configuration", "http", "api", "response"}
+_SERVICES = {"places", "vision", "translation", "line"}
+_FAILURES = {"configuration", "http", "api", "response", "webhook"}
 _OPERATIONS = {"startup", "message"}
 _OFF = {"mode": "off"}
 # The SDK defaults collect user identity, request data and local variables. before_send only filters error events, so collect none of these at the source.

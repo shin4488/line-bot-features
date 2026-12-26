@@ -56,7 +56,7 @@ class GunicornTests(unittest.TestCase):
         cls.process = subprocess.Popen([
             sys.executable, "-m", "gunicorn", "tests.gunicorn_fixture:app",
             "--bind", "127.0.0.1:" + str(app_port), "--workers", "1",
-            "--timeout", "3", "--graceful-timeout", "2"],
+            "--timeout", "6", "--graceful-timeout", "2"],
             env=env, stdout=cls.logs, stderr=cls.logs)
 
         def stop():
@@ -71,7 +71,11 @@ class GunicornTests(unittest.TestCase):
         cls.http = requests.Session()
         cls.http.trust_env = False
         cls.addClassCleanup(cls.http.close)
-        deadline = time.monotonic() + 10
+        cls.wait_until_ready()
+
+    @classmethod
+    def wait_until_ready(cls):
+        deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
             if cls.process.poll() is not None:
                 break
@@ -137,4 +141,5 @@ class GunicornTests(unittest.TestCase):
         self.assertEqual(exception["type"], "SystemExit")
         # The error was raised while the worker was running the slow request.
         self.assertIn("slow", [frame.get("function") for frame in exception["stacktrace"]["frames"]])
+        self.wait_until_ready()
         self.assertEqual(self.signed_post('{"events":[]}').status_code, 200)

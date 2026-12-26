@@ -15,19 +15,19 @@
 
 | 区分 | 送る | 送らない |
 | --- | --- | --- |
-| エラー | Flaskの未処理例外（LINEへの返信の失敗を含む。[SentryのFlask連携](https://docs.sentry.io/platforms/python/integrations/flask/)で収集）、起動時の設定・importの失敗、メッセージ処理で捕まえてエラー返信に変えた例外、Places・Vision・翻訳APIのHTTPの失敗・HTTP 200の中のAPIエラー・不正な応答・設定不足 | 検索結果が0件、画像に文字がない、署名が不正、未対応のイベント |
+| エラー | Flaskの未処理例外（LINEへの返信の失敗を含む。[SentryのFlask連携](https://docs.sentry.io/platforms/python/integrations/flask/)で収集）、起動時の設定・importの失敗、メッセージ処理で捕まえてエラー返信に変えた例外、Places・Vision・翻訳APIのHTTPの失敗・HTTP 200の中のAPIエラー・不正な応答・設定不足、line-bot-sdkの型に合わず返信できなかったメッセージとpostback | 検索結果が0件、画像に文字がない、署名が不正、未対応のイベント |
 | エラーの内容 | 例外の種類・ファイル名・関数名・行番号、固定の分類（起動・メッセージ処理の別、API名、失敗の種類、HTTPステータス）、environment・release・`repository` タグ | 例外のメッセージ（`[Filtered]` に置き換える）、リクエスト本文、画像、位置情報、LINEのユーザーID、認証情報、URL・クエリ、ローカル変数、任意のextra・context、HTTPやDBのbreadcrumb |
 | エラー以外 | なし | トレース、プロファイル、ログ、自動のセッション統計 |
 
 エラーは全件を送ります（[SDKの設定項目](https://docs.sentry.io/platforms/python/configuration/options/)）。原因の調査には、スタックとAPI名・失敗の種類・HTTPステータスを使います。
 
-Places・Vision・翻訳APIの呼び出しには、接続3.05秒・読み取り10秒のタイムアウトを指定しています。タイムアウトと不正なJSONは、メッセージ処理の例外として送ります。LINE Messaging APIの呼び出しのタイムアウトは、line-bot-sdkの既定値（5秒）です。メッセージ処理で例外が起きたときの返信は固定のメッセージにして、翻訳APIやDBを再び呼ぶことによる二次障害を避けます。
+Places・Vision・翻訳APIの呼び出しには、接続3.05秒・読み取り10秒のタイムアウトを指定しています。タイムアウトと不正なJSONは、メッセージ処理の例外として送ります。LINE Messaging APIの呼び出しには、接続5秒・読み取り5秒のタイムアウトを指定し、通信ライブラリによる自動の再試行を止めています。メッセージ処理で例外が起きたときの返信は固定のメッセージにして、翻訳APIやDBを再び呼ぶことによる二次障害を避けます。
 
 ## 実行環境と依存関係
 
 Renderは `.python-version` に書いたバージョンのPythonを使います（[RenderのPythonバージョン設定](https://render.com/docs/python-version)）。`runtime.txt` だけでは古いサービスの既定値3.7.10が使われたため、`.python-version` で指定しています。Renderに `PYTHON_VERSION` が設定されていればそちらが優先なので、`PYTHON_VERSION` を `.python-version` と同じ値にするか削除してください。
 
-`requirements.in` が直接依存、`requirements.txt` が推移依存も含む固定バージョンです。line-bot-sdkは3系ですが、コードは3.0で非推奨になった旧API（`linebot` の `LineBotApi`・`WebhookHandler`・`linebot.models`）を使っています。
+`requirements.in` が直接依存、`requirements.txt` が推移依存も含む固定バージョンです。
 
 依存更新時は、新しい仮想環境で `requirements.in` をインストールしてから `.venv/bin/python -m pip freeze > requirements.txt` で再生成します。その後、`requirements.txt` から新しい仮想環境を作り、[CI](../.github/workflows/test.yml)と同じく `pip check`・`py_compile`・テストを実行します。起動確認のテストは、生成した一時鍵とローカルエミュレータ指定で実ライブラリを初期化します。
 

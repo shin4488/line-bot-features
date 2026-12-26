@@ -5,7 +5,8 @@ Names starting with __ are used only in this module.
 
 import os
 import sys
-from linebot import LineBotApi
+import requests.certs
+from linebot.v3.messaging import Configuration
 
 # entire app
 PORT = int(os.getenv('PORT', 5000))
@@ -19,7 +20,13 @@ if not CHANNEL_SECRET or not CHANNEL_SECRET.strip():
 if not __CHANNEL_ACCESS_TOKEN or not __CHANNEL_ACCESS_TOKEN.strip():
     print('Specify LINE_CHANNEL_ACCESS_TOKEN as environment variable.')
     sys.exit(1)
-LINE_BOT_API = LineBotApi(__CHANNEL_ACCESS_TOKEN)
+LINE_CONFIGURATION = Configuration(access_token=__CHANNEL_ACCESS_TOKEN)
+# urllib3 retries up to 3 times by default. A reply token works only once, and LINE waits for the webhook response.
+LINE_CONFIGURATION.retries = False
+# Verify servers with the same CA bundle as the other API calls, without depending on the OS certificate store.
+LINE_CONFIGURATION.ssl_ca_cert = requests.certs.where()
+# (connect, read) seconds. The LINE SDK sets no timeout by default.
+LINE_API_TIMEOUT = (5, 5)
 
 # database
 FIREBASE_PROJECT_ID = os.getenv('FIREBASE_PROJECT_ID', None)
