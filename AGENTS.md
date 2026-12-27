@@ -8,6 +8,7 @@
 - `main.py` の署名検証を維持する。LINEへの返信・外部API呼び出し・DB書込は実動作を伴う。リポジトリ名に `test` があるかどうかで、安全な送信先やテスト用DBだと判断しない。
 - ローカルの確認は外部サービスをフェイクに置き換え、認証情報や個人のメッセージ・画像をログやテストデータに残さない。実送信・実データ更新は依頼範囲と対象を確認して行う。
 - Python変更時は分離環境で `python -m py_compile <対象.py>` と `python -m unittest discover -s tests -v` を実行する。実行環境は `.python-version`・[CI](.github/workflows/test.yml)を確認する。構文確認だけを動作確認と扱わず、外部接続が起き得るimportで代用しない。
+- 本番と検証用（line-bot-features-test）はRenderの無料プランで動き、[15分アクセスがないと休止する](https://render.com/docs/free#spinning-down-on-idle)。休止明けは起動が終わるまで返信できず、LINEの応答トークンは[受信から1分以内に使う必要がある](https://developers.line.biz/ja/reference/messaging-api/#send-reply-message)。依存の更新など起動が重くなり得る変更は、検証用で休止明けの起動時間を測ってから本番へ入れる。アプリの起動にかかる時間は、Renderのログの「Running 'gunicorn main:app'」から「Starting gunicorn」までの間に出る。
 - 設定値を指示ファイルへ転記せず、必要なキーと読込方法を実装の該当箇所で確認する。このリポジトリ内の定義を正とし、似た名前の別リポジトリの変更・設定を自動で流用しない。
 
 ## 作業の進め方
